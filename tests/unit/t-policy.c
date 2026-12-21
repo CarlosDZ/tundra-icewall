@@ -29,7 +29,7 @@ int main(void) {
 
 	rules_init(&rs);
 	nfbuf_init(&b, buf, sizeof(buf), 1);
-	uint32_t last = policy_build(&b, &rs);
+	uint32_t last = policy_build(&b, &rs, NULL);
 	CHECK(last && !b.overflow, "the fixed policy fits");
 	CHECK(messages(&b, NFNL_MSG_BATCH_BEGIN) == 1 &&
 	          messages(&b, NFNL_MSG_BATCH_END) == 1,
@@ -53,7 +53,7 @@ int main(void) {
 	                        .nports = 3};
 	rs.r[1] = (struct rule){.allow = 0, .dir = DIR_OUT};
 	nfbuf_init(&b, buf, sizeof(buf), 1);
-	policy_build(&b, &rs);
+	policy_build(&b, &rs, NULL);
 	CHECK(policy_count(&rs) == 7 &&
 	          messages(&b, NFT(NFT_MSG_NEWRULE)) == FIXED_RULES + 7,
 	      "a rule becomes one per protocol and port range");
@@ -67,22 +67,38 @@ int main(void) {
 	struct tor_mode t = {
 	    .uids = {42, 43}, .nuids = 2, .trans_port = 9040, .dns_port = 5353};
 	nfbuf_init(&b, buf, sizeof(buf), 1);
-	last = policy_tor(&b, &t);
+	last = policy_tor(&b, &t, NULL);
 	CHECK(last && !b.overflow && messages(&b, NFT(NFT_MSG_NEWCHAIN)) == 5,
 	      "tor mode: five chains, with the redirect");
 	CHECK(messages(&b, NFT(NFT_MSG_NEWRULE)) == 20,
 	      "and its rules, with no rule of the files");
 	t.nuids = 1;
 	nfbuf_init(&b, buf, sizeof(buf), 1);
-	policy_tor(&b, &t);
+	policy_tor(&b, &t, NULL);
 	CHECK(messages(&b, NFT(NFT_MSG_NEWRULE)) == 18,
 	      "each user that goes out directly adds two rules");
 	nfbuf_init(&b, buf, 256, 1);
-	CHECK(policy_tor(&b, &t) == 0 && b.overflow,
+	CHECK(policy_tor(&b, &t, NULL) == 0 && b.overflow,
 	      "a tor mode that does not fit is refused");
 
+	struct closures cl = {.uid = 42,
+	                      .c = {{CLOSE_LOOPBACK, 0, 22},
+	                            {CLOSE_IPV4, 0x0500000a, 80},
+	                            {CLOSE_IPV6, 0, 443}},
+	                      .n = 3};
+	rs.n = 0;
+	nfbuf_init(&b, buf, sizeof(buf), 1);
+	CHECK(policy_build(&b, &rs, &cl) &&
+	          messages(&b, NFT(NFT_MSG_NEWRULE)) == FIXED_RULES + 3,
+	      "a closed onion port is one more rule");
+	nfbuf_init(&b, buf, sizeof(buf), 1);
+	CHECK(policy_tor(&b, &t, &cl) &&
+	          messages(&b, NFT(NFT_MSG_NEWRULE)) == 18 + 3,
+	      "also in tor mode");
+	rs.n = 2;
+
 	nfbuf_init(&b, buf, 512, 1);
-	CHECK(policy_build(&b, &rs) == 0 && b.overflow,
+	CHECK(policy_build(&b, &rs, NULL) == 0 && b.overflow,
 	      "a policy that does not fit is refused, not cut");
 	nfbuf_init(&b, buf, 64, 1);
 	CHECK(policy_lockdown(&b) == 0, "and so is a lockdown");

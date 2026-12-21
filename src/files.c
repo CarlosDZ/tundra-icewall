@@ -20,8 +20,10 @@ static int wanted(const char *name) {
 	       strcmp(name + n - 6, ".rules") == 0 && strcmp(name, TEMPLATE) != 0;
 }
 
-static ssize_t slurp(int dirfd, const char *name, char *buf, size_t size) {
-	int fd = openat(dirfd, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+ssize_t files_slurp(int dirfd, const char *name, int follow, char *buf,
+                    size_t size) {
+	int fd =
+	    openat(dirfd, name, O_RDONLY | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW));
 	if (fd < 0)
 		return -1;
 	struct stat st;
@@ -80,7 +82,8 @@ int files_load(const char *dir, struct ruleset *rs, char err[FILES_ERR_MAX]) {
 	int rc = 0;
 	for (int i = 0; i < n && rc == 0; i++) {
 		char why[RULES_ERR_MAX];
-		ssize_t len = slurp(dirfd(d), names[i], text, sizeof(text));
+		int first = rs->n;
+		ssize_t len = files_slurp(dirfd(d), names[i], 0, text, sizeof(text));
 		if (len < 0) {
 			snprintf(err, FILES_ERR_MAX, "%.120s/%.63s: %.100s", dir, names[i],
 			         strerror(errno));
@@ -94,6 +97,9 @@ int files_load(const char *dir, struct ruleset *rs, char err[FILES_ERR_MAX]) {
 			         why);
 			rc = -2;
 		}
+		for (int k = first; k < rs->n; k++)
+			snprintf(rs->r[k].file, sizeof(rs->r[k].file), "%.*s",
+			         RULES_FILE_MAX - 1, names[i]);
 	}
 	closedir(d);
 	return rc;

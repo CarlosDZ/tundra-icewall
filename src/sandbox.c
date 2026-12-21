@@ -38,6 +38,19 @@ static int caps_reduce(void) {
 	return 0;
 }
 
+int sandbox_drop(void) {
+	struct __user_cap_header_struct hdr = {
+	    .version = _LINUX_CAPABILITY_VERSION_3,
+	};
+	struct __user_cap_data_struct data[2];
+	memset(data, 0, sizeof(data));
+	if (syscall(SYS_capset, &hdr, data) < 0) {
+		perror("capset error");
+		return -1;
+	}
+	return 0;
+}
+
 static void stdio_settle(void) {
 	static char out_buf[BUFSIZ];
 
@@ -46,7 +59,7 @@ static void stdio_settle(void) {
 	fwide(stderr, -1);
 }
 
-static int filter_load(int nl_fd) {
+static int filter_load(int nl_fd, int dir_fd) {
 	scmp_filter_ctx ctx = seccomp_init(SCMP_ACT_KILL_PROCESS);
 	if (ctx == NULL) {
 		fprintf(stderr, "seccomp error: cannot create the filter\n");
@@ -79,6 +92,12 @@ static int filter_load(int nl_fd) {
 		r = ALLOW(ctx, munmap, 0);
 	if (r == 0)
 		r = ALLOW(ctx, exit_group, 0);
+	if (r == 0 && dir_fd >= 0)
+		r = ALLOW(ctx, renameat, 2, SCMP_A0(SCMP_CMP_EQ, dir_fd),
+		          SCMP_A2(SCMP_CMP_EQ, dir_fd));
+	if (r == 0 && dir_fd >= 0)
+		r = ALLOW(ctx, renameat2, 2, SCMP_A0(SCMP_CMP_EQ, dir_fd),
+		          SCMP_A2(SCMP_CMP_EQ, dir_fd));
 	if (r == 0)
 		r = seccomp_load(ctx);
 
@@ -90,7 +109,7 @@ static int filter_load(int nl_fd) {
 	return 0;
 }
 
-int sandbox_enter(int nl_fd) {
+int sandbox_enter(int nl_fd, int dir_fd) {
 	stdio_settle();
 	if (caps_reduce() < 0)
 		return -1;
@@ -98,5 +117,5 @@ int sandbox_enter(int nl_fd) {
 		perror("prctl error");
 		return -1;
 	}
-	return filter_load(nl_fd);
+	return filter_load(nl_fd, dir_fd);
 }

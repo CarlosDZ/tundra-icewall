@@ -2,6 +2,7 @@
 # to another file in /etc/tundra/icewall/ ending in .rules, check it with
 # "tundra-icewall check" and load it with "systemctl reload tundra-icewall".
 # Files are read in lexicographic order and the first rule that matches wins.
+# Rules added with "tundra-icewall add" go after those of every file.
 #
 # Always there, whatever the files say: local traffic is accepted, IPv6 is
 # dropped, replies to connections of this host are accepted, a packet for the

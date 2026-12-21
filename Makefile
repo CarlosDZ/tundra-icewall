@@ -2,10 +2,16 @@ CC = gcc
 VERSION = $(shell grep '^version=' metapkg | cut -d= -f2)
 
 TUNDRA_ICEWALL_DIR ?= /etc/tundra/icewall
+TUNDRA_ICEWALL_STATE_DIR ?= /var/lib/tundra-icewall
+TUNDRA_ICEWALL_RUN_DIR ?= /run/tundra/icewall
+TUNDRA_ICEWALL_TOR_DIR ?= /etc/tor/torrc.d
 
 TUNDRA_STD  = -std=c11
 TUNDRA_DEFS = -D_GNU_SOURCE -DTUNDRA_ICEWALL_VERSION=\"$(VERSION)\" \
-              -DTUNDRA_ICEWALL_DIR=\"$(TUNDRA_ICEWALL_DIR)\"
+              -DTUNDRA_ICEWALL_DIR=\"$(TUNDRA_ICEWALL_DIR)\" \
+              -DTUNDRA_ICEWALL_STATE_DIR=\"$(TUNDRA_ICEWALL_STATE_DIR)\" \
+              -DTUNDRA_ICEWALL_RUN_DIR=\"$(TUNDRA_ICEWALL_RUN_DIR)\" \
+              -DTUNDRA_ICEWALL_TOR_DIR=\"$(TUNDRA_ICEWALL_TOR_DIR)\"
 TUNDRA_INC  = -Isrc
 TUNDRA_LIBS = -lseccomp -ltundra-conf
 
@@ -44,8 +50,12 @@ clean:
 TEST_BUILD = $(BUILD)/test
 TEST_BIN = $(TEST_BUILD)/tundra-icewall
 TEST_TOOLS = $(patsubst tests/tools/%.c,$(TEST_BUILD)/tools/%,$(wildcard tests/tools/*.c))
+TEST_RUN = /run/icewall-test
 TEST_DEFS = -D_GNU_SOURCE -DTUNDRA_ICEWALL_VERSION=\"$(VERSION)-test\" \
-            -DTUNDRA_ICEWALL_DIR=\"$(TUNDRA_ICEWALL_DIR)\" \
+            -DTUNDRA_ICEWALL_DIR=\"$(TEST_RUN)/rules\" \
+            -DTUNDRA_ICEWALL_STATE_DIR=\"$(TEST_RUN)/state\" \
+            -DTUNDRA_ICEWALL_RUN_DIR=\"$(TEST_RUN)/run\" \
+            -DTUNDRA_ICEWALL_TOR_DIR=\"$(TEST_RUN)/torrc.d\" \
             -DTUNDRA_ICEWALL_TOR_USER=\"nobody\" \
             -DTUNDRA_ICEWALL_NET_USER=\"daemon\"
 

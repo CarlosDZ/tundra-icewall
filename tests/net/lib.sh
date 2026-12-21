@@ -1,8 +1,10 @@
 ROOT=$(pwd)
 ICEWALL=$ROOT/build/test/tundra-icewall
 TALK=$ROOT/build/test/tools/talk
-WORK=$(mktemp -d /run/icewall-test.XXXXXX)
+WORK=/run/icewall-test
 RULES=$WORK/rules
+STATE=$WORK/state
+TORRC=$WORK/torrc.d
 PEER=peer
 PASS=0
 FAIL=0
@@ -117,4 +119,12 @@ summary() {
 	teardown
 	printf '# %d passed, %d failed\n' "$PASS" "$FAIL"
 	[ "$FAIL" -eq 0 ]
+}
+
+lists() {
+	"$ICEWALL" list | grep -qxF "$1"
+}
+
+added_ids() {
+	"$ICEWALL" list | awk '$1 == "added" { printf "%s ", $2 }'
 }

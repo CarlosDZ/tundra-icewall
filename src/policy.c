@@ -264,6 +264,35 @@ static void strong_chain(struct nfbuf *b) {
 	simple(b, CHAIN_STRONG, NF_DROP, NULL);
 }
 
+static void closure_rules(struct nfbuf *b, const struct closures *cl) {
+	uint8_t tcp = IPPROTO_TCP;
+	for (int i = 0; cl && i < cl->n; i++) {
+		const struct closure *c = &cl->c[i];
+		uint16_t port = htons(c->port);
+		struct rule_msg m = rule_begin(b, CHAIN_OUT);
+		if (c->kind == CLOSE_LOOPBACK) {
+			match_iface(b, 0, "lo");
+		} else {
+			uint8_t family =
+			    c->kind == CLOSE_IPV4 ? NFPROTO_IPV4 : NFPROTO_IPV6;
+			meta(b, NFT_META_NFPROTO);
+			cmp(b, NFT_CMP_EQ, &family, sizeof(family));
+		}
+		meta(b, NFT_META_SKUID);
+		cmp(b, NFT_CMP_EQ, &cl->uid, sizeof(cl->uid));
+		if (c->kind == CLOSE_IPV4) {
+			struct net4 to = {1, c->addr, 0xffffffffu};
+			match_net(b, &to, IP_DADDR);
+		}
+		meta(b, NFT_META_L4PROTO);
+		cmp(b, NFT_CMP_EQ, &tcp, sizeof(tcp));
+		payload(b, NFT_PAYLOAD_TRANSPORT_HEADER, L4_DPORT, 2);
+		cmp(b, NFT_CMP_EQ, &port, sizeof(port));
+		verdict(b, NF_DROP, NULL);
+		rule_end(&m);
+	}
+}
+
 static void user_rule(struct nfbuf *b, const struct rule *r, int proto,
                       const struct port_range *pr) {
 	int in = r->dir == DIR_IN;
@@ -344,7 +373,8 @@ int policy_count(const struct ruleset *rs) {
 	return n;
 }
 
-uint32_t policy_build(struct nfbuf *b, const struct ruleset *rs) {
+uint32_t policy_build(struct nfbuf *b, const struct ruleset *rs,
+                      const struct closures *cl) {
 	uint32_t established =
 	    NF_CT_STATE_BIT(IP_CT_ESTABLISHED) | NF_CT_STATE_BIT(IP_CT_RELATED);
 	replace_table(b, POLICY_STATE_POLICY);
@@ -360,6 +390,7 @@ uint32_t policy_build(struct nfbuf *b, const struct ruleset *rs) {
 	user_rules(b, rs, DIR_IN);
 
 	chain(b, CHAIN_OUT, NF_INET_LOCAL_OUT, 0);
+	closure_rules(b, cl);
 	local_rule(b, CHAIN_OUT, 0);
 	ipv6_rule(b, CHAIN_OUT);
 	ct_rule(b, CHAIN_OUT, established, NF_ACCEPT);
@@ -367,7 +398,8 @@ uint32_t policy_build(struct nfbuf *b, const struct ruleset *rs) {
 	return finish(b, CHAIN_OUT, rs->has_default && rs->out_allow);
 }
 
-uint32_t policy_tor(struct nfbuf *b, const struct tor_mode *t) {
+uint32_t policy_tor(struct nfbuf *b, const struct tor_mode *t,
+                    const struct closures *cl) {
 	uint32_t established =
 	    NF_CT_STATE_BIT(IP_CT_ESTABLISHED) | NF_CT_STATE_BIT(IP_CT_RELATED);
 	replace_table(b, POLICY_STATE_TOR);
@@ -388,6 +420,7 @@ uint32_t policy_tor(struct nfbuf *b, const struct tor_mode *t) {
 	redirect_rule(b, IPPROTO_TCP, 0, t->trans_port);
 
 	chain(b, CHAIN_OUT, NF_INET_LOCAL_OUT, 0);
+	closure_rules(b, cl);
 	local_rule(b, CHAIN_OUT, 0);
 	redirected_rule(b);
 	ipv6_rule(b, CHAIN_OUT);

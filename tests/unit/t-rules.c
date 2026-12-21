@@ -96,6 +96,10 @@ static void test_interface(void) {
 	CHECK(fresh("allow {\n" IN " interface = abcdefghijklmnop\n}\n") < 0 &&
 	          says("invalid interface"),
 	      "a name of 16 bytes");
+	const char *nl[] = {"direction", "in", "interface", "a\nb"};
+	struct rule r;
+	CHECK(rules_parse(&r, "allow", 4, nl, err) < 0 && says("invalid interface"),
+	      "a control character, which would break a line of the state");
 	CHECK(fresh("allow {\n" IN " interface = a/b\n}\n") < 0 &&
 	          fresh("allow {\n" IN " interface = a b\n}\n") < 0 &&
 	          fresh("allow {\n" IN " interface = ..\n}\n") < 0,
@@ -207,6 +211,121 @@ static void test_expanded(void) {
 	      "one kernel rule per protocol and port range");
 }
 
+static int pairs(const char *action, int n, const char *const *kv,
+                 struct rule *r) {
+	err[0] = '\0';
+	return rules_parse(r, action, n, kv, err);
+}
+
+static void test_pairs(void) {
+	struct rule r;
+	const char *ssh[] = {
+	    "direction",     "in",   "protocol",       "tcp,udp", "port",
+	    "22, 8000-8100", "from", "192.168.1.0/24", "profile", "500-casa"};
+	CHECK(pairs("allow", 10, ssh, &r) == 0 && r.allow && r.dir == DIR_IN &&
+	          r.protos == (PROTO_TCP | PROTO_UDP) && r.nports == 2 &&
+	          r.from.set && strcmp(r.profile, "500-casa") == 0,
+	      "a rule from keys and values, with a profile");
+	const char *out[] = {"direction", "out"};
+	CHECK(pairs("deny", 2, out, &r) == 0 && !r.allow && !r.profile[0],
+	      "a deny without profile");
+	CHECK(pairs("reject", 2, out, &r) < 0 &&
+	          says("a rule is allow or deny, not reject"),
+	      "another action");
+	const char *odd[] = {"direction", "in", "port"};
+	CHECK(pairs("allow", 3, odd, &r) < 0 &&
+	          strcmp(err, "key port without a value") == 0,
+	      "a key without value");
+	const char *twice[] = {"direction", "in", "direction", "out"};
+	CHECK(pairs("allow", 4, twice, &r) < 0 &&
+	          strcmp(err, "key direction repeated") == 0,
+	      "an error of a key starts with key and its name, without a line");
+	const char *bad[] = {"direction", "in", "profile", "../x"};
+	CHECK(pairs("allow", 4, bad, &r) < 0 &&
+	          strcmp(err, "key profile invalid profile: ../x") == 0,
+	      "a profile outside letters, digits, . _ and -");
+	const char *empty[] = {"direction", "in", "to", ""};
+	CHECK(pairs("allow", 4, empty, &r) < 0 &&
+	          strcmp(err, "key to invalid value") == 0,
+	      "an empty value");
+	const char *none[] = {NULL};
+	CHECK(pairs("allow", 0, none, &r) < 0 &&
+	          strcmp(err, "key direction missing") == 0,
+	      "nothing but the action");
+	const char *port[] = {"direction", "in", "protocol", "tcp", "port", "x"};
+	CHECK(pairs("allow", 6, port, &r) < 0 &&
+	          strcmp(err, "key port invalid port: x") == 0,
+	      "an invalid port");
+	const char *net[] = {"direction", "in", "from", "10.0.0.1/8"};
+	CHECK(pairs("allow", 4, net, &r) < 0 &&
+	          strcmp(err, "key from has bits outside its prefix: 10.0.0.1/8") ==
+	              0,
+	      "a key that starts its own message is not said twice");
+	const char *foo[] = {"direction", "in", "foo", "1"};
+	CHECK(pairs("allow", 4, foo, &r) < 0 &&
+	          strcmp(err, "key foo unknown key") == 0,
+	      "an unknown key");
+	const char *alone[] = {"direction", "in", "port", "22"};
+	CHECK(pairs("allow", 4, alone, &r) < 0 &&
+	          strcmp(err, "key port requires protocol tcp or udp") == 0,
+	      "with two keys, the one to change");
+	const char *way[] = {"direction", "up"};
+	CHECK(pairs("allow", 2, way, &r) < 0 &&
+	          strcmp(err, "key direction must be in or out") == 0,
+	      "another direction");
+	CHECK(fresh("allow {\n" IN " port = 22\n}\n") < 0 &&
+	          strcmp(err, "line 3: port requires protocol tcp or udp") == 0,
+	      "the files keep their messages");
+	CHECK(fresh("allow {\n" IN " profile = 500-casa\n}\n") < 0 &&
+	          says("unknown key profile"),
+	      "the files do not take a profile");
+}
+
+static void test_format(void) {
+	struct rule r;
+	char text[RULES_LINE_MAX];
+	const char *kv[] = {"direction", "in",         "interface", "h0",
+	                    "protocol",  "udp, tcp",   "port",      "22,8000-8100",
+	                    "from",      "10.0.0.0/8", "to",        "10.0.0.1",
+	                    "profile",   "p"};
+	pairs("allow", 14, kv, &r);
+	rules_format(&r, 0, text, sizeof(text));
+	CHECK(strcmp(text,
+	             "allow direction in interface h0 protocol tcp,udp port "
+	             "22,8000-8100 from 10.0.0.0/8 to 10.0.0.1 profile p") == 0,
+	      "a rule written in one line, protocols in a fixed order");
+	const char *min[] = {"direction", "out"};
+	pairs("deny", 2, min, &r);
+	CHECK(rules_format(&r, 0, text, sizeof(text)) > 0 &&
+	          strcmp(text, "deny direction out") == 0,
+	      "only the keys it has");
+	rules_format(&r, 1, text, sizeof(text));
+	CHECK(strcmp(text, "deny direction out interface - protocol - port - "
+	                   "from - to - profile -") == 0,
+	      "or every key, with - for the missing ones");
+	const char *all[] = {"direction", "in", "from", "0.0.0.0/0"};
+	pairs("allow", 4, all, &r);
+	rules_format(&r, 0, text, sizeof(text));
+	CHECK(strcmp(text, "allow direction in from 0.0.0.0/0") == 0,
+	      "a prefix of 0");
+	CHECK(rules_format(&r, 0, text, 8) == 0 && text[0] == '\0',
+	      "a line that does not fit is not cut");
+	const char *dash[] = {"direction", "in",      "interface",
+	                      "-x%y-",     "profile", "-p"};
+	pairs("allow", 6, dash, &r);
+	rules_format(&r, 1, text, sizeof(text));
+	CHECK(strstr(text, " interface %2Dx%25y- ") &&
+	          strstr(text, " profile %2Dp"),
+	      "in full, a leading - is %2D and a % is %25: - alone is no value");
+	rules_format(&r, 0, text, sizeof(text));
+	CHECK(strcmp(text, "allow direction in interface -x%y- profile -p") == 0,
+	      "the short form keeps them as they are");
+	char enc[16];
+	CHECK(rules_encode("-a-b", 4, 0, enc, sizeof(enc)) == 0 &&
+	          strcmp(enc, "%2Da-b") == 0,
+	      "an encoded name never starts with -");
+}
+
 int main(void) {
 	test_default();
 	test_structure();
@@ -215,5 +334,7 @@ int main(void) {
 	test_port();
 	test_net();
 	test_expanded();
+	test_pairs();
+	test_format();
 	return test_summary();
 }

@@ -1,7 +1,7 @@
 name=tundra-icewall
 author=CarlosDZ
-version=0.2_0
-v_date=2026-12-18
+version=0.3_0
+v_date=2026-12-21
 license=GPL-3.0-or-later
 depends=libcap-progs libseccomp tundra-libconf>=0.1_0
 description=Firewall of Tundra OS

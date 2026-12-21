@@ -1,6 +1,6 @@
 # Template file for 'tundra-icewall'
 pkgname=tundra-icewall
-version=0.2
+version=0.3
 revision=0
 build_style=gnu-makefile
 make_check_target=check-unit
@@ -8,7 +8,7 @@ makedepends="libseccomp-devel tundra-libconf-devel"
 depends="libcap-progs libseccomp tundra-libconf>=0.1_0"
 conf_files="/etc/tundra/icewall/500-base.rules"
 short_desc="Firewall of Tundra OS"
-maintainer="CarlosDZ <none@example.com>"
+maintainer="Tundra OS <CarlosDZ@tundra>"
 license="GPL-3.0-or-later"
 homepage="https://github.com/CarlosDZ/tundra-icewall"
 distfiles="https://github.com/CarlosDZ/tundra-icewall/archive/refs/tags/v${version}_${revision}.tar.gz"
