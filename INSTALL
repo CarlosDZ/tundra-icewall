@@ -1,0 +1,5 @@
+case "${ACTION}" in
+post)
+	setcap cap_net_admin+ei usr/bin/tundra-icewall
+	;;
+esac

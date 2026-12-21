@@ -10,8 +10,11 @@ done
 
 if [ "$(id -u)" -eq 0 ]; then
 	apart="unshare -nm"
+elif unshare -rnm --map-auto true 2>/dev/null; then
+	apart="unshare -rnm --map-auto"
 else
 	apart="unshare -Urnm"
+	export UNSHARED_USER=1
 fi
 
 rc=0

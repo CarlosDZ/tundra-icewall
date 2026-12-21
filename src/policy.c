@@ -13,6 +13,10 @@
 #define CHAIN_OUT "output"
 #define CHAIN_FWD "forward"
 #define CHAIN_STRONG "strong"
+#define CHAIN_REDIRECT "tor"
+#define LOOPBACK_NET 0x7f000000u
+#define LOOPBACK_MASK 0xff000000u
+#define PRIO_DSTNAT (-100)
 
 #define IP_SADDR 12
 #define IP_DADDR 16
@@ -26,19 +30,24 @@ static void table_msg(struct nfbuf *b, int type, int flags, const char *state) {
 	nfmsg_end(b);
 }
 
-static void chain(struct nfbuf *b, const char *name, int hook, int accept) {
+static void base_chain(struct nfbuf *b, const char *name, int hook, int prio,
+                       const char *type, int accept) {
 	nfmsg_begin(b, NFT_MSG_NEWCHAIN, NLM_F_CREATE, FAMILY);
 	nfattr_str(b, NFTA_CHAIN_TABLE, POLICY_TABLE);
 	nfattr_str(b, NFTA_CHAIN_NAME, name);
 	if (hook >= 0) {
 		size_t h = nfattr_nest(b, NFTA_CHAIN_HOOK);
 		nfattr_be32(b, NFTA_HOOK_HOOKNUM, (uint32_t)hook);
-		nfattr_be32(b, NFTA_HOOK_PRIORITY, 0);
+		nfattr_be32(b, NFTA_HOOK_PRIORITY, (uint32_t)prio);
 		nfattr_nest_end(b, h);
 		nfattr_be32(b, NFTA_CHAIN_POLICY, accept ? NF_ACCEPT : NF_DROP);
-		nfattr_str(b, NFTA_CHAIN_TYPE, "filter");
+		nfattr_str(b, NFTA_CHAIN_TYPE, type);
 	}
 	nfmsg_end(b);
+}
+
+static void chain(struct nfbuf *b, const char *name, int hook, int accept) {
+	base_chain(b, name, hook, 0, "filter", accept);
 }
 
 struct rule_msg {
@@ -171,6 +180,65 @@ static void ipv6_rule(struct nfbuf *b, const char *chain_name) {
 	rule_end(&m);
 }
 
+static void match_l4(struct nfbuf *b, uint8_t proto) {
+	uint8_t v4 = NFPROTO_IPV4;
+	meta(b, NFT_META_NFPROTO);
+	cmp(b, NFT_CMP_EQ, &v4, sizeof(v4));
+	meta(b, NFT_META_L4PROTO);
+	cmp(b, NFT_CMP_EQ, &proto, sizeof(proto));
+}
+
+static void uid_rules(struct nfbuf *b, const char *chain_name,
+                      const struct tor_mode *t) {
+	for (int i = 0; i < t->nuids; i++) {
+		struct rule_msg m = rule_begin(b, chain_name);
+		meta(b, NFT_META_SKUID);
+		cmp(b, NFT_CMP_EQ, &t->uids[i], sizeof(t->uids[i]));
+		verdict(b, NF_ACCEPT, NULL);
+		rule_end(&m);
+	}
+}
+
+static void redirect_rule(struct nfbuf *b, uint8_t proto, uint16_t dport,
+                          uint16_t to) {
+	struct rule_msg m = rule_begin(b, CHAIN_REDIRECT);
+	match_l4(b, proto);
+	if (dport) {
+		uint16_t be = htons(dport);
+		payload(b, NFT_PAYLOAD_TRANSPORT_HEADER, L4_DPORT, 2);
+		cmp(b, NFT_CMP_EQ, &be, sizeof(be));
+	}
+	struct expr e = expr_begin(b, "immediate");
+	nfattr_be32(b, NFTA_IMMEDIATE_DREG, NFT_REG_1);
+	uint16_t port = htons(to);
+	value(b, NFTA_IMMEDIATE_DATA, &port, sizeof(port));
+	expr_end(&e);
+	e = expr_begin(b, "redir");
+	nfattr_be32(b, NFTA_REDIR_REG_PROTO_MIN, NFT_REG_1);
+	expr_end(&e);
+	rule_end(&m);
+}
+
+static void match_net(struct nfbuf *b, const struct net4 *n, uint32_t offset) {
+	if (!n->set || !n->mask)
+		return;
+	payload(b, NFT_PAYLOAD_NETWORK_HEADER, offset, 4);
+	if (n->mask != 0xffffffffu)
+		mask(b, &n->mask, sizeof(n->mask));
+	cmp(b, NFT_CMP_EQ, &n->addr, sizeof(n->addr));
+}
+
+static void redirected_rule(struct nfbuf *b) {
+	struct net4 lo = {1, htonl(LOOPBACK_NET), htonl(LOOPBACK_MASK)};
+	uint8_t v4 = NFPROTO_IPV4;
+	struct rule_msg m = rule_begin(b, CHAIN_OUT);
+	meta(b, NFT_META_NFPROTO);
+	cmp(b, NFT_CMP_EQ, &v4, sizeof(v4));
+	match_net(b, &lo, IP_DADDR);
+	verdict(b, NF_ACCEPT, NULL);
+	rule_end(&m);
+}
+
 static void ct_rule(struct nfbuf *b, const char *chain_name, uint32_t states,
                     int code) {
 	struct rule_msg m = rule_begin(b, chain_name);
@@ -194,15 +262,6 @@ static void strong_chain(struct nfbuf *b) {
 		rule_end(&m);
 	}
 	simple(b, CHAIN_STRONG, NF_DROP, NULL);
-}
-
-static void match_net(struct nfbuf *b, const struct net4 *n, uint32_t offset) {
-	if (!n->set || !n->mask)
-		return;
-	payload(b, NFT_PAYLOAD_NETWORK_HEADER, offset, 4);
-	if (n->mask != 0xffffffffu)
-		mask(b, &n->mask, sizeof(n->mask));
-	cmp(b, NFT_CMP_EQ, &n->addr, sizeof(n->addr));
 }
 
 static void user_rule(struct nfbuf *b, const struct rule *r, int proto,
@@ -306,6 +365,34 @@ uint32_t policy_build(struct nfbuf *b, const struct ruleset *rs) {
 	ct_rule(b, CHAIN_OUT, established, NF_ACCEPT);
 	user_rules(b, rs, DIR_OUT);
 	return finish(b, CHAIN_OUT, rs->has_default && rs->out_allow);
+}
+
+uint32_t policy_tor(struct nfbuf *b, const struct tor_mode *t) {
+	uint32_t established =
+	    NF_CT_STATE_BIT(IP_CT_ESTABLISHED) | NF_CT_STATE_BIT(IP_CT_RELATED);
+	replace_table(b, POLICY_STATE_TOR);
+	chain(b, CHAIN_FWD, NF_INET_FORWARD, 0);
+	strong_chain(b);
+
+	chain(b, CHAIN_IN, NF_INET_LOCAL_IN, 0);
+	local_rule(b, CHAIN_IN, 1);
+	ipv6_rule(b, CHAIN_IN);
+	ct_rule(b, CHAIN_IN, NF_CT_STATE_INVALID_BIT, NF_DROP);
+	ct_rule(b, CHAIN_IN, established, NF_ACCEPT);
+	simple(b, CHAIN_IN, NFT_JUMP, CHAIN_STRONG);
+
+	base_chain(b, CHAIN_REDIRECT, NF_INET_LOCAL_OUT, PRIO_DSTNAT, "nat", 1);
+	local_rule(b, CHAIN_REDIRECT, 0);
+	uid_rules(b, CHAIN_REDIRECT, t);
+	redirect_rule(b, IPPROTO_UDP, POLICY_DNS_PORT, t->dns_port);
+	redirect_rule(b, IPPROTO_TCP, 0, t->trans_port);
+
+	chain(b, CHAIN_OUT, NF_INET_LOCAL_OUT, 0);
+	local_rule(b, CHAIN_OUT, 0);
+	redirected_rule(b);
+	ipv6_rule(b, CHAIN_OUT);
+	uid_rules(b, CHAIN_OUT, t);
+	return finish(b, CHAIN_OUT, 0);
 }
 
 uint32_t policy_lockdown(struct nfbuf *b) {

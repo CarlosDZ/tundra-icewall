@@ -45,7 +45,9 @@ TEST_BUILD = $(BUILD)/test
 TEST_BIN = $(TEST_BUILD)/tundra-icewall
 TEST_TOOLS = $(patsubst tests/tools/%.c,$(TEST_BUILD)/tools/%,$(wildcard tests/tools/*.c))
 TEST_DEFS = -D_GNU_SOURCE -DTUNDRA_ICEWALL_VERSION=\"$(VERSION)-test\" \
-            -DTUNDRA_ICEWALL_DIR=\"$(TUNDRA_ICEWALL_DIR)\"
+            -DTUNDRA_ICEWALL_DIR=\"$(TUNDRA_ICEWALL_DIR)\" \
+            -DTUNDRA_ICEWALL_TOR_USER=\"nobody\" \
+            -DTUNDRA_ICEWALL_NET_USER=\"daemon\"
 
 $(TEST_BIN): FORCE
 	@mkdir -p $(dir $@)

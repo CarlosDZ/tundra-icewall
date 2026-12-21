@@ -10,7 +10,7 @@
 #define TIMEOUT_MS 700
 
 static int usage(void) {
-	fprintf(stderr, "usage: talk listen tcp|udp <port>\n"
+	fprintf(stderr, "usage: talk listen tcp|udp <port> [address]\n"
 	                "       talk tcp|udp <address> <port>\n");
 	return 2;
 }
@@ -30,9 +30,9 @@ static int readable(int fd) {
 	return poll(&p, 1, TIMEOUT_MS) > 0;
 }
 
-static int serve(int udp, const char *port) {
+static int serve(int udp, const char *port, const char *addr) {
 	struct sockaddr_in sa;
-	int one = 1, fd = make(udp, &sa, NULL, port);
+	int one = 1, fd = make(udp, &sa, addr, port);
 	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 	if (fd < 0 || bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    (!udp && listen(fd, 16) < 0)) {
@@ -74,8 +74,9 @@ static int client(int udp, const char *addr, const char *port) {
 }
 
 int main(int argc, char *argv[]) {
-	if (argc == 4 && strcmp(argv[1], "listen") == 0)
-		return serve(strcmp(argv[2], "udp") == 0, argv[3]);
+	if ((argc == 4 || argc == 5) && strcmp(argv[1], "listen") == 0)
+		return serve(strcmp(argv[2], "udp") == 0, argv[3],
+		             argc == 5 ? argv[4] : NULL);
 	if (argc == 4 &&
 	    (strcmp(argv[1], "tcp") == 0 || strcmp(argv[1], "udp") == 0))
 		return client(strcmp(argv[1], "udp") == 0, argv[2], argv[3]);

@@ -64,6 +64,23 @@ int main(void) {
 	          messages(&b, NFT(NFT_MSG_NEWRULE)) == 3,
 	      "the lockdown: three chains, local traffic and nothing else");
 
+	struct tor_mode t = {
+	    .uids = {42, 43}, .nuids = 2, .trans_port = 9040, .dns_port = 5353};
+	nfbuf_init(&b, buf, sizeof(buf), 1);
+	last = policy_tor(&b, &t);
+	CHECK(last && !b.overflow && messages(&b, NFT(NFT_MSG_NEWCHAIN)) == 5,
+	      "tor mode: five chains, with the redirect");
+	CHECK(messages(&b, NFT(NFT_MSG_NEWRULE)) == 20,
+	      "and its rules, with no rule of the files");
+	t.nuids = 1;
+	nfbuf_init(&b, buf, sizeof(buf), 1);
+	policy_tor(&b, &t);
+	CHECK(messages(&b, NFT(NFT_MSG_NEWRULE)) == 18,
+	      "each user that goes out directly adds two rules");
+	nfbuf_init(&b, buf, 256, 1);
+	CHECK(policy_tor(&b, &t) == 0 && b.overflow,
+	      "a tor mode that does not fit is refused");
+
 	nfbuf_init(&b, buf, 512, 1);
 	CHECK(policy_build(&b, &rs) == 0 && b.overflow,
 	      "a policy that does not fit is refused, not cut");

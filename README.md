@@ -21,6 +21,7 @@ tundra-icewall check [directory]
 tundra-icewall load [directory]
 tundra-icewall boot [directory]
 tundra-icewall lockdown
+tundra-icewall tor on|off [directory]
 tundra-icewall status
 tundra-icewall --version
 ```
@@ -31,7 +32,9 @@ tundra-icewall --version
 | `load` | Validates everything and, only if it is right, replaces the policy in one transaction. On any failure the policy in the kernel stays as it was |
 | `boot` | As `load`, but a failure loads the lockdown: at boot there is no earlier policy to keep |
 | `lockdown` | Loads the lockdown: only local traffic, in and out |
-| `status` | Prints `policy`, `lockdown` or `none`, read from the kernel |
+| `tor on` | Loads the tor mode, whatever is loaded |
+| `tor off` | Leaves the tor mode for the policy of the files, as `load`; if they fail, the tor mode stays |
+| `status` | Prints `policy`, `lockdown`, `tor` or `none`, read from the kernel |
 
 The directory is `/etc/tundra/icewall` unless one is given. There is no command
 that takes the firewall away.
@@ -91,6 +94,22 @@ With the stock policy the host does not answer to ping. With `out = deny`, DHCP
 still gets its first lease (tundra-dhcpc uses a packet socket, below the
 firewall) but needs a rule to renew it: the template has it.
 
+## Tor mode
+
+Everything leaves through tor, which runs as user `tor`. The rules of the files
+do not apply, and neither does the output rule for established connections:
+what was open outside tor is cut. `load` and `boot` keep the mode, and only
+check the files; with wrong files, `boot` keeps it too.
+
+| Chain | In order |
+|-------|----------|
+| Input | The fixed rules · drop |
+| Output | Local traffic accepted · what the redirect sent to loopback accepted · IPv6 dropped · users `tor` and `tundra-network` accepted · drop |
+| `tor` (nat, before the output) | Local traffic and users `tor` and `tundra-network` untouched · DNS (UDP 53) to `127.0.0.1:5353` · any other TCP to `127.0.0.1:9040` |
+
+`tundra-network` is tundra-networkd and its children: DHCP and the pluggable
+transports of tor. No other UDP and no ICMP go out.
+
 ## Exit status
 
 | Code | Meaning |
@@ -112,6 +131,12 @@ reload. A unit that requires it, as tundra-networkd does, does not start when
 It reads the files, opens its netlink socket, keeps only `CAP_NET_ADMIN` and
 loads a seccomp filter that leaves that socket and the two output streams;
 only then it sends anything to the kernel.
+
+The package marks the binary with `setcap cap_net_admin+ei`, from the xbps
+`INSTALL` script at the root of this repository (`make install` does not set
+it): the capability only becomes active for a caller that carries
+`CAP_NET_ADMIN` as inheritable, tundra-networkd, which runs `tor on|off`
+(ADR-031). Any other user gets a binary without privileges.
 
 ## Building
 
@@ -136,7 +161,8 @@ make check
 `check-unit` runs the unit tests with ASan and UBSan. `check` adds the
 integration tests: each one gets its own network namespaces, loads policies
 into the kernel and sends real TCP, UDP and ICMP traffic between two of them.
-As root they use plain namespaces; as a user, a user namespace. Where `nft` is
+As root they use plain namespaces; as a user, a user namespace, with the
+subordinate IDs of the user when `unshare --map-auto` works. Where `nft` is
 installed, one test reads the kernel back with it and compares, as an
 independent check of what was written.
 
